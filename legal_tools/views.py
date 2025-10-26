@@ -15,6 +15,8 @@ from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, render
 from django.template.loader import render_to_string
 from django.utils import translation
+import polib
+import os
 
 # First-party/Local
 from i18n.utils import (
@@ -23,6 +25,7 @@ from i18n.utils import (
     get_default_language_for_jurisdiction_naive,
     get_jurisdiction_name,
     load_deeds_ux_translations,
+    get_pofile_path,
     map_django_to_transifex_language_code,
 )
 from legal_tools.models import (
@@ -299,6 +302,103 @@ def view_dev_index(request):
     locale_dir = os.path.join(settings.DATA_REPOSITORY_DIR, "locale")
     locale_dir = os.path.abspath(os.path.realpath(locale_dir))
 
+    # Compare Deeds & UX msgids to Legal Code translation domains to detect
+    # identical source strings (msgid) with differing translations.
+    def compare_deeds_and_legalcode_msgids(limit_sample=10):
+        """
+        Returns a mapping of language_code -> summary and sample differences.
+
+        summary: {"domains_checked": int, "common_msgids": int, "differences": int}
+        sample: list of {msgid, deed_msgstr, domain, legal_msgstr}
+        """
+        result = {}
+
+        # Build a list of legal-code translation domains from Tools
+        domains = []
+        for t in Tool.objects.all():
+            domains.append(t.resource_slug)
+        domains = sorted(list(set(domains)))
+
+        # Iterate over deed & ux po files we recorded earlier
+        for language_code in settings.DEEDS_UX_PO_FILE_INFO.keys():
+            # Skip default English (no comparison needed)
+            if language_code == settings.LANGUAGE_CODE:
+                continue
+            # Load Deeds & UX pofile
+            deed_pofile_path = get_pofile_path(
+                locale_or_legalcode="locale",
+                language_code=language_code,
+                translation_domain="django",
+                data_dir=settings.DATA_REPOSITORY_DIR,
+            )
+            if not os.path.isfile(deed_pofile_path):
+                continue
+            try:
+                deed_pofile = polib.pofile(deed_pofile_path)
+            except Exception:
+                # If polib fails to parse, skip
+                continue
+
+            deed_msgs = {e.msgid: e for e in deed_pofile}
+
+            domains_checked = 0
+            total_common = 0
+            total_differences = 0
+            sample = []
+
+            for domain in domains:
+                legal_pofile_path = get_pofile_path(
+                    locale_or_legalcode="legalcode",
+                    language_code=language_code,
+                    translation_domain=domain,
+                    data_dir=settings.DATA_REPOSITORY_DIR,
+                )
+                if not os.path.isfile(legal_pofile_path):
+                    continue
+                domains_checked += 1
+                try:
+                    legal_pofile = polib.pofile(legal_pofile_path)
+                except Exception:
+                    continue
+
+                legal_msgs = {e.msgid: e for e in legal_pofile}
+                common_msgids = set(deed_msgs.keys()).intersection(
+                    set(legal_msgs.keys())
+                )
+                total_common += len(common_msgids)
+
+                for msgid in sorted(common_msgids):
+                    deed_entry = deed_msgs.get(msgid)
+                    legal_entry = legal_msgs.get(msgid)
+                    deed_str = deed_entry.msgstr if deed_entry else ""
+                    legal_str = legal_entry.msgstr if legal_entry else ""
+                    # If translations differ (including one empty and the other not)
+                    if deed_str != legal_str:
+                        total_differences += 1
+                        if len(sample) < limit_sample:
+                            sample.append(
+                                {
+                                    "msgid": msgid,
+                                    "deed_msgstr": deed_str,
+                                    "domain": domain,
+                                    "legal_msgstr": legal_str,
+                                }
+                            )
+
+            if domains_checked:
+                result[language_code] = {
+                    "summary": {
+                        "domains_checked": domains_checked,
+                        "common_msgids": total_common,
+                        "differences": total_differences,
+                    },
+                    "sample": sample,
+                }
+
+        return result
+
+    translation_msgid_comparison = compare_deeds_and_legalcode_msgids()
+
     count_exceed = 0
     count_under = 0
     count_zero = 0
@@ -354,6 +454,7 @@ def view_dev_index(request):
             "category_title": "Dev",
             "distilling": distilling,
             "deed_ux": deed_ux_translation_info,
+            "translation_msgid_comparison": translation_msgid_comparison,
             "threshold": settings.TRANSLATION_THRESHOLD,
             "count_exceed": count_exceed,
             "count_under": count_under,
