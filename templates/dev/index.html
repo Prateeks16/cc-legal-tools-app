@@ -328,6 +328,47 @@
     </li>
   </ul>
 
+  <h2 id="translation-msgid-comparison">Msgid comparison: Deeds &amp; UX vs Legal Code</h2>
+  {% if translation_msgid_comparison %}
+  <table>
+    <thead>
+      <tr>
+        <th>Language</th>
+        <th>Domains checked</th>
+        <th>Common msgids</th>
+        <th>Differences</th>
+        <th>Sample differences</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for lang, info in translation_msgid_comparison.items %}
+      <tr>
+        <td><code>{{ lang }}</code></td>
+        <td style="text-align:right">{{ info.summary.domains_checked }}</td>
+        <td style="text-align:right">{{ info.summary.common_msgids }}</td>
+        <td style="text-align:right">{{ info.summary.differences }}</td>
+        <td>
+          {% if info.sample %}
+            <ul>
+            {% for s in info.sample %}
+              <li style="font-size:smaller;">{{ s.msgid|truncatechars:60 }}
+                <div class="font-smaller">Deed: {{ s.deed_msgstr|default:"(empty)" }}</div>
+                <div class="font-smaller">(domain: <code>{{ s.domain }}</code>) Legal Code: {{ s.legal_msgstr|default:"(empty)" }}</div>
+              </li>
+            {% endfor %}
+            </ul>
+          {% else %}
+            <em>No sample differences.</em>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <p><em>No comparison data available.</em></p>
+  {% endif %}
+
 {% comment %}
   <h2 id="translation-legal-code">Legal Code Translation Status</h1>
   <table>
